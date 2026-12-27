@@ -10,16 +10,22 @@
     </a>
 </div>
 
-# ZhihuApis · 知乎 Skill
+# ZhihuApis · 知乎 Skill 与评论 API
 
 在 Codex 里输入 `$zhihu` 即可搜索知乎、读取回答和专栏文章、整理评论与楼中楼，或导出 JSON 和 Markdown。Skill 直接调用本地脚本，无需启动 FastAPI。原有 HTTP 接口仍可单独使用。
+
+| 使用场景 | 入口 | 运行环境 |
+| --- | --- | --- |
+| 在 Codex 中搜索、读文章和整理评论 | `$zhihu` | 本机 Python 和 Node.js |
+| 在终端或脚本中导出文件 | `python scripts/zhihu.py` | 在线查询需要 Python 和 Node.js，离线渲染只需 Python |
+| 在其他应用里读取评论 | FastAPI 的两个 POST 接口 | 本机启动，或用 Docker 部署 |
 
 ## 安装到 Codex
 
 安装 Python 3.10+、Node.js 20+ 和 Git，在用户的 Skills 目录下克隆 [main 分支](https://github.com/guohuiyuan/ZhihuApis/tree/main)。如果配置过 `CODEX_HOME`，请把下面的 `~/.codex` 换成对应目录。
 
 ```sh
-git clone --branch main https://github.com/guohuiyuan/ZhihuApis.git ~/.codex/skills/zhihu
+git clone --branch main https://github.com/guohuiyuan/ZhihuApis.git "$HOME/.codex/skills/zhihu"
 cd ~/.codex/skills/zhihu
 python -m pip install -r requirements.txt
 npm ci
@@ -50,201 +56,90 @@ python scripts/zhihu.py render results.json --md digest.md --min-chars 500
 - `search` 支持综合、问题、用户、专栏和话题。综合结果中用 `type` 筛选回答和文章。每页实际条数由接口、去重和卡片过滤共同决定。
 - `fetch` 接受回答链接、文章链接或数字 ID。示例会生成 `post.md`、`article.md` 和 `article_comments.json`。根评论页数按每个来源和排序分别限制，回复单独分页。实际去重数量与平台标注可能不同，详见 JSON 的 `stats`。
 - `render` 离线读取已有搜索 JSON，无需登录。输出包括索引及达到字数下限的正文。
-- 每个子命令均可加 `--help` 查看参数。运行 `python -m unittest discover -s tests -v` 可执行离线测试。
+- 每个子命令均可加 `--help` 查看参数。旧入口 `zhihu_search.py` 和 `zhihu_fetch.py` 仍可用。
 
 仅处理有权访问的内容，尊重用户隐私和平台规则。
 
+### 兼容旧脚本
+
+```sh
+python zhihu_search.py --check
+python zhihu_search.py "Python" --type question --pages 2 --out questions.json
+python zhihu_search.py --from-json questions.json --md questions.md
+python zhihu_fetch.py 2286480449 --comments --limit-pages 1
+```
+
 ## FastAPI 评论服务
 
-### ⛳ 运行环境
+需要通过 HTTP 读取评论时，任选一种方式启动服务。服务没有应用层身份验证，下面的命令只向本机开放端口。启动后可访问 [接口文档](http://127.0.0.1:5007/docs)。
 
-- Python 3.10+
-- Node.js 20+
+### 本机启动
 
-### 🎯 本地安装
+在仓库根目录安装依赖。已安装 Skill 的用户可直接运行最后一行。
 
-```bash
-pip install -r requirements.txt
-npm install
+```sh
+python -m pip install -r requirements.txt
+npm ci
+python -m uvicorn App:app --host 127.0.0.1 --port 5007
 ```
 
-### 🚀 运行项目
+### Docker 部署（可选）
 
-```bash
-python App.py
+Docker 镜像包含 Python、Node.js 和项目依赖。构建时由 `.dockerignore` 限定文件范围，排除本机 Cookie、环境文件和调研结果。
+
+```sh
+docker build -t zhihu-apis .
+docker run --rm -p 127.0.0.1:5007:5007 zhihu-apis
 ```
 
-服务启动后访问 http://localhost:5007/docs 查看交互式 API 文档。
+### 请求与返回值
 
-### 🎨 Cookie 配置
+两个 POST 接口都接收 JSON。需要传入纯数字 ID 和当前请求使用的 `cookies_str`，其中应包含 `d_c0`。服务不会读取服务器上的个人 Cookie 文件。
 
-在浏览器中打开 [www.zhihu.com](https://www.zhihu.com)，**登录账号**后按 `F12` 打开开发者工具，点击「网络」→ 找任意一个 API 请求 → 复制请求头中的 `Cookie` 字段值。
+| 路径 | ID 字段 | 示例 |
+| --- | --- | --- |
+| `/get_article_all_comment` | `article_id` | `685931722` |
+| `/get_answer_all_comment` | `answer_id` | `2286480449` |
 
-> ⚠️ 注意：必须登录后获取的 Cookie 才有效，其中 `d_c0` 字段用于 x-zse-96 签名计算，缺失将导致请求失败。
+在本机读取登录文件并请求文章评论，避免把 Cookie 放进命令历史。
 
-将获取到的 Cookie 字符串作为 `cookies_str` 参数传入接口，格式如下：
+```python
+from pathlib import Path
+import requests
 
-```
-_zap=xxx; d_c0=xxx; z_c0=xxx; ...
-```
-
-## 📡 接口说明
-
-### POST `/get_article_all_comment`
-
-获取知乎**专栏文章**的全部评论（含所有楼中楼子评论）。
-
-**请求参数**
-
-| 字段          | 类型  | 必填 | 说明               |
-|-------------|-----|----|------------------|
-| article_id  | str | 是  | 文章 ID（URL 中的数字部分）|
-| cookies_str | str | 是  | 知乎登录 Cookie 字符串  |
-
-**请求示例**
-
-```bash
-curl -X POST http://localhost:5007/get_article_all_comment \
-  -H "Content-Type: application/json" \
-  -d '{
-    "article_id": "685931722",
-    "cookies_str": "_zap=xxx; d_c0=xxx; z_c0=xxx"
-  }'
+response = requests.post(
+    "http://127.0.0.1:5007/get_article_all_comment",
+    json={
+        "article_id": "685931722",
+        "cookies_str": Path("cookie.txt").read_text(encoding="utf-8-sig").strip(),
+    },
+    timeout=120,
+)
+response.raise_for_status()
+result = response.json()
+if result["code"] != 200:
+    raise RuntimeError(result["message"])
+print(len(result["data"]))
 ```
 
-**响应示例**
+成功响应的 `data` 是根评论列表，`child_comments` 包含回复。服务保留原始评论字段。业务错误沿用 `{"code": 400, "message": "...", "data": null}`，客户端应检查响应体里的 `code`。CLI 为便于分析会整理字段，并为回答合并多个来源，因此计数可能与 API 不同。
 
-```json
-{
-  "code": 200,
-  "message": "成功",
-  "data": [
-    {
-      "id": 123456789,
-      "author": {
-        "name": "用户昵称",
-        "avatar_url": "https://..."
-      },
-      "content": "评论内容",
-      "like_count": 42,
-      "child_comment_count": 3,
-      "child_comments": [
-        {
-          "id": 987654321,
-          "author": { "name": "回复用户" },
-          "content": "子评论内容"
-        }
-      ]
-    }
-  ]
-}
+## 开发与验证
+
+```sh
+python -m pip install -r requirements-dev.txt
+python -m unittest discover -s tests -v
 ```
 
----
+测试使用模拟的知乎响应，无需 Cookie。改动在线查询逻辑后，可用 `python scripts/zhihu.py check` 检查本机登录状态，再用小样本验证输出。
 
-### POST `/get_answer_all_comment`
-
-获取知乎**回答**的全部评论（含所有楼中楼子评论）。
-
-**请求参数**
-
-| 字段          | 类型  | 必填 | 说明               |
-|-------------|-----|----|------------------|
-| answer_id   | str | 是  | 回答 ID（URL 中的数字部分）|
-| cookies_str | str | 是  | 知乎登录 Cookie 字符串  |
-
-**请求示例**
-
-```bash
-curl -X POST http://localhost:5007/get_answer_all_comment \
-  -H "Content-Type: application/json" \
-  -d '{
-    "answer_id": "3333952807",
-    "cookies_str": "_zap=xxx; d_c0=xxx; z_c0=xxx"
-  }'
-```
-
-**响应示例**
-
-```json
-{
-  "code": 200,
-  "message": "成功",
-  "data": [
-    {
-      "id": 111222333,
-      "author": {
-        "name": "用户昵称"
-      },
-      "content": "评论内容",
-      "child_comment_count": 2,
-      "child_comments": [
-        {
-          "id": 444555666,
-          "author": { "name": "回复用户" },
-          "content": "子评论内容"
-        }
-      ]
-    }
-  ]
-}
-```
-
-## 兼容原有搜索脚本（`zhihu_search.py`）
-
-命令行脚本，直接吃 `cookie.txt` 里的登录 Cookie，走 `search_v3` 接口取搜索结果并落 JSON。
-
-```bash
-python zhihu_search.py --check                       # 只验 Cookie 登录态
-python zhihu_search.py "主诊断选择 ICD" --pages 2     # 综合搜索，翻 2 页
-python zhihu_search.py "ICD-10" --type question      # 只搜问题
-python zhihu_search.py "病案编码" --type column       # 只搜专栏
-```
-
-| 参数 | 说明 |
-|---|---|
-| `--type` | `general`（综合，默认）/ `question` / `people` / `column` / `topic` |
-| `--pages` | 翻页数，每页 20 条 |
-| `--out` | 结果 JSON 路径，默认 `zhihu_search_<query>.json` |
-| `--md` | 同时写 Markdown（索引表 + 长文全文），可跟路径 |
-| `--min-chars` | Markdown 收录全文的字数门槛，默认 1000 |
-| `--from-json` | 不重新搜索，把已有结果 JSON 渲染成 Markdown |
-
-例：先搜后渲染，或直接拿旧结果重排
-
-```bash
-python zhihu_search.py "Python" --pages 2 --md --min-chars 1000
-python zhihu_search.py --from-json zhihu_search_Python.json --md python.md
-```
-
-要点：
-
-- **只有这 5 个 tab 能搜**。`answer`、`article`、`content`、`video` 不是知乎搜索页的标签页，接口会返回空数组；文章/回答需要从 `general` 结果里按 `object.type` 过滤。
-- `general` 结果里的 `object.content` 就是**整篇正文 HTML**，脚本会转成纯文本存进 JSON 的 `content` 字段，可直接落库。
-- `--check` 失败会返回非零退出码。登录过期时请在本机更新 Cookie 文件。
-
-## 🐳 Docker 部署
-
-```bash
-docker build -t zhihu-platform .
-docker run -d -p 5007:5007 zhihu-platform
-```
-
-## 🍥 日志
-
-| 日期       | 说明                               |
-|----------|------------------------------------|
-| 26/04/10 | 项目初始化，完成文章与回答评论全量抓取 API 封装 |
-
-
-## 🤝 欢迎贡献 PR
-
-本项目欢迎任何形式的贡献！如果你有新功能想法、Bug 修复或文档改进，欢迎提交 PR。
-
-- Fork 本仓库并在新分支上开发
-- 保持代码风格与现有代码一致
-- PR 描述中请简要说明改动内容和目的
-- 也欢迎通过 [Issue](https://github.com/guohuiyuan/ZhihuApis/issues) 提出建议或报告问题
+| 位置 | 职责 |
+| --- | --- |
+| [SKILL.md](SKILL.md)、[agents/openai.yaml](agents/openai.yaml) | Codex 调用说明和界面信息 |
+| [scripts/zhihu.py](scripts/zhihu.py) | CLI 参数、Cookie 文件选择和导出 |
+| [zhihu_search.py](zhihu_search.py)、[zhihu_fetch.py](zhihu_fetch.py) | 搜索、正文、评论和共用网络请求 |
+| [App.py](App.py)、[apis/zhihu_apis.py](apis/zhihu_apis.py) | HTTP 路由和原始评论分页 |
+| [utils/zhihu_utils.py](utils/zhihu_utils.py)、[static/](static/) | Node.js 运行环境及配套资源 |
 
 ## 致谢
 

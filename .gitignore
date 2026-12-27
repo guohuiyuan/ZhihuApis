@@ -43,3 +43,5 @@ zhihu_article_*.md
 /_*.json
 /_*.py
 /_*.md
+.env
+*.py[cod]

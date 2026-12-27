@@ -32,11 +32,17 @@ class Zhihu:
         self.retry = max(1, retry)
 
     def _get(self, url, params, referer):
+        return self.get_json(url, params, referer)
+
+    def get_json(self, url, params, referer):
         """Only retry transient upstream failures. Never print request data."""
         for attempt in range(self.retry):
             headers = get_comment_headers()
             headers["referer"] = referer
-            headers["x-zse-96"] = get_x_zse_96(url, params, self.ck["d_c0"])
+            try:
+                headers["x-zse-96"] = get_x_zse_96(url, params, self.ck["d_c0"])
+            except Exception:
+                raise RuntimeError("无法执行请求，请检查 Cookie、Node.js 和 npm 依赖") from None
             try:
                 response = requests.get(url, headers=headers, cookies=self.ck, params=params,
                                         timeout=25, allow_redirects=False)
