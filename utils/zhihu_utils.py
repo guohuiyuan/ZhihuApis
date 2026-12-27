@@ -1,12 +1,17 @@
-import execjs
+from functools import lru_cache
+from pathlib import Path
 
-try:
-    js = execjs.compile(open(r'zhihu.js', 'r', encoding='utf-8').read())
-except Exception as e:
-    try:
-        js = execjs.compile(open(r'../static/zhihu.js', 'r', encoding='utf-8').read())
-    except Exception as e:
-        js = execjs.compile(open(r'static/zhihu.js', 'r', encoding='utf-8').read())
+ROOT = Path(__file__).resolve().parents[1]
+
+
+@lru_cache(maxsize=1)
+def _runtime():
+    import execjs
+
+    source = (ROOT / "static" / "zhihu.js").read_text(encoding="utf-8")
+    return execjs.compile(source, cwd=str(ROOT))
+
+
 def get_comment_headers():
     return {
         "accept": "*/*",
@@ -26,7 +31,8 @@ def get_comment_headers():
     }
 
 def trans_cookies(cookies):
-    return {i.split('=')[0]: '='.join(i.split('=')[1:]) for i in cookies.split('; ')}
+    return {key.strip(): value.strip() for part in cookies.split(';')
+            for key, sep, value in [part.partition('=')] if sep and key.strip()}
 
 def get_x_zse_96(url, params, d_c0):
     er = url +  "?" + "&".join([f"{k}={v}" for k, v in params.items()])
@@ -37,6 +43,6 @@ def get_x_zse_96(url, params, d_c0):
         "xZst81": None
     }
     ec = ""
-    res = js.call('tv', er, eo, ei, ec)
+    res = _runtime().call('tv', er, eo, ei, ec)
     x_zse_96 = '2.0_' + res['signature']
     return x_zse_96

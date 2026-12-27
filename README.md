@@ -10,30 +10,51 @@
     </a>
 </div>
 
-# 💬 Zhihu Platform
+# ZhihuApis · 知乎 Skill
 
-**✨ 专业的知乎评论数据采集解决方案，支持文章与回答的全量评论抓取**
+在 Codex 里输入 `$zhihu` 即可搜索知乎、读取回答和专栏文章、整理评论与楼中楼，或导出 JSON 和 Markdown。Skill 直接调用本地脚本，无需启动 FastAPI。原有 HTTP 接口仍可单独使用。
 
-当你需要让 AI Agent 感知知乎内容生态——自动采集评论舆论、分析用户观点、驱动内容运营策略——第一道墙往往不是模型能力，而是**平台数据获取能力的缺失**。
+## 安装到 Codex
 
-本项目做的事很简单：把这道墙拆掉。
+安装 Python 3.10+、Node.js 20+ 和 Git，在用户的 Skills 目录下克隆 [main 分支](https://github.com/guohuiyuan/ZhihuApis/tree/main)。如果配置过 `CODEX_HOME`，请把下面的 `~/.codex` 换成对应目录。
 
-**⚠️ 严禁用于爬取用户隐私、违规商业用途！本项目仅供学习与技术研究使用，后果自负。**
+```sh
+git clone --branch main https://github.com/guohuiyuan/ZhihuApis.git ~/.codex/skills/zhihu
+cd ~/.codex/skills/zhihu
+python -m pip install -r requirements.txt
+npm ci
+```
 
-## 🌟 功能特性
+把自己的知乎登录 Cookie 保存为本地单行 UTF-8 文件。可以设置 `ZHIHU_COOKIE_FILE` 指向文件绝对路径，或在仓库根目录放置 `cookie.txt`。命令行的 `--cookie-file` 优先级最高。请勿把 Cookie 发到聊天或提交到仓库。
 
-- ✅ **评论全量采集**
-  - 支持**文章**（专栏）评论抓取
-  - 支持**回答**评论抓取
-  - 自动翻页，递归获取所有楼中楼（子评论）
-- 🔐 **x-zse-96 签名自动计算**
-  - 内嵌 JS 运行时，自动生成知乎鉴权签名参数
-  - 适配知乎最新 `x-zse-96` / `x-zse-93` 接口鉴权
-- 🚀 **高性能服务**
-  - 基于 FastAPI + Uvicorn 异步服务
-  - 支持 Docker 一键部署
+运行 `python scripts/zhihu.py check` 验证登录，然后在 Codex 新会话中试用。
 
-## 🛠️ 快速开始
+```text
+$zhihu 搜索 Python 入门，选 5 条有代表性的回答，归纳分歧并附原文链接。
+$zhihu 读取 https://www.zhihu.com/question/19591218/answer/2286480449 ，整理成 Markdown。
+$zhihu 分析 https://zhuanlan.zhihu.com/p/685931722 的评论和楼中楼，区分作者与读者观点。
+```
+
+## 命令行
+
+在仓库根目录可直接运行以下命令。从其他目录调用时把脚本改成绝对路径，结果会保存在当前工作目录。
+
+```sh
+python scripts/zhihu.py search "Python 入门" --pages 2 --out results.json --md results.md
+python scripts/zhihu.py search "Python 入门" --type question --limit 10
+python scripts/zhihu.py fetch 2286480449 --out post
+python scripts/zhihu.py fetch 685931722 --type article --comments --limit-pages 1 --out article
+python scripts/zhihu.py render results.json --md digest.md --min-chars 500
+```
+
+- `search` 支持综合、问题、用户、专栏和话题。综合结果中用 `type` 筛选回答和文章。每页实际条数由接口、去重和卡片过滤共同决定。
+- `fetch` 接受回答链接、文章链接或数字 ID。示例会生成 `post.md`、`article.md` 和 `article_comments.json`。根评论页数按每个来源和排序分别限制，回复单独分页。实际去重数量与平台标注可能不同，详见 JSON 的 `stats`。
+- `render` 离线读取已有搜索 JSON，无需登录。输出包括索引及达到字数下限的正文。
+- 每个子命令均可加 `--help` 查看参数。运行 `python -m unittest discover -s tests -v` 可执行离线测试。
+
+仅处理有权访问的内容，尊重用户隐私和平台规则。
+
+## FastAPI 评论服务
 
 ### ⛳ 运行环境
 
@@ -169,6 +190,39 @@ curl -X POST http://localhost:5007/get_answer_all_comment \
 }
 ```
 
+## 兼容原有搜索脚本（`zhihu_search.py`）
+
+命令行脚本，直接吃 `cookie.txt` 里的登录 Cookie，走 `search_v3` 接口取搜索结果并落 JSON。
+
+```bash
+python zhihu_search.py --check                       # 只验 Cookie 登录态
+python zhihu_search.py "主诊断选择 ICD" --pages 2     # 综合搜索，翻 2 页
+python zhihu_search.py "ICD-10" --type question      # 只搜问题
+python zhihu_search.py "病案编码" --type column       # 只搜专栏
+```
+
+| 参数 | 说明 |
+|---|---|
+| `--type` | `general`（综合，默认）/ `question` / `people` / `column` / `topic` |
+| `--pages` | 翻页数，每页 20 条 |
+| `--out` | 结果 JSON 路径，默认 `zhihu_search_<query>.json` |
+| `--md` | 同时写 Markdown（索引表 + 长文全文），可跟路径 |
+| `--min-chars` | Markdown 收录全文的字数门槛，默认 1000 |
+| `--from-json` | 不重新搜索，把已有结果 JSON 渲染成 Markdown |
+
+例：先搜后渲染，或直接拿旧结果重排
+
+```bash
+python zhihu_search.py "Python" --pages 2 --md --min-chars 1000
+python zhihu_search.py --from-json zhihu_search_Python.json --md python.md
+```
+
+要点：
+
+- **只有这 5 个 tab 能搜**。`answer`、`article`、`content`、`video` 不是知乎搜索页的标签页，接口会返回空数组；文章/回答需要从 `general` 结果里按 `object.type` 过滤。
+- `general` 结果里的 `object.content` 就是**整篇正文 HTML**，脚本会转成纯文本存进 JSON 的 `content` 字段，可直接落库。
+- `--check` 失败会返回非零退出码。登录过期时请在本机更新 Cookie 文件。
+
 ## 🐳 Docker 部署
 
 ```bash
@@ -190,32 +244,8 @@ docker run -d -p 5007:5007 zhihu-platform
 - Fork 本仓库并在新分支上开发
 - 保持代码风格与现有代码一致
 - PR 描述中请简要说明改动内容和目的
-- 也欢迎通过 [Issue](https://github.com/cv-cat/ZhihuApis/issues) 提出建议或报告问题
+- 也欢迎通过 [Issue](https://github.com/guohuiyuan/ZhihuApis/issues) 提出建议或报告问题
 
-## 🧸 额外说明
-1. 感谢 star⭐ 和 follow📰！不时更新
-2. 作者的联系方式在主页里，有问题可以随时联系我
-3. 可以关注下作者的其他项目，欢迎 PR 和 issue
-4. 感谢赞助！如果此项目对您有帮助，请作者喝一杯奶茶~~ （开心一整天😊😊）
-5. thank you~~~
+## 致谢
 
-
-## 📈 Star 趋势
-
-<a href="https://cvcat.site/star-history/svg?repos=cv-cat/ZhihuApis&type=Date">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://cvcat.site/star-history/svg?repos=cv-cat/ZhihuApis&type=Date&theme=dark" />
-    <source media="(prefers-color-scheme: light)" srcset="https://cvcat.site/star-history/svg?repos=cv-cat/ZhihuApis&type=Date" />
-    <img alt="Star History Chart" src="https://cvcat.site/star-history/svg?repos=cv-cat/ZhihuApis&type=Date" />
-  </picture>
-</a>
-
-## 🍔 交流群
-
-如果你对爬虫和 AI Agent 感兴趣，可以加入群聊一起讨论~
-
-ps: 请加群，人满或者过期 issue | wx 提醒 | qq提醒
-
-| group-1 | group-2 | group-3 | group-4 (2000人qq群) |
-|:--:|:--:|:--:|:--:|
-| <img width="280" alt="group1" src="https://cvcat.site/assets/group1.jpg" /> | <img width="280" alt="group2" src="https://cvcat.site/assets/group2.jpg" /> | <img width="280" alt="group3" src="https://cvcat.site/assets/group3.jpg" /> | <img width="280" alt="group3" src="https://cvcat.site/assets/group4.jpg" /> |
+本项目基于 [cv-cat/ZhihuApis](https://github.com/cv-cat/ZhihuApis) 扩展。

@@ -1,0 +1,17 @@
+# Include only runtime code and dependency manifests.
+*
+!App.py
+!requirements.txt
+!zhihu_fetch.py
+!zhihu_search.py
+!scripts/
+!scripts/*.py
+!apis/
+!apis/*.py
+!utils/
+!utils/*.py
+!static/
+!static/*.js
+!package.json
+!package-lock.json
+**/__pycache__/

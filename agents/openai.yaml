@@ -1,0 +1,4 @@
+interface:
+  display_name: "知乎"
+  short_description: "搜索知乎问答与专栏，读取正文和评论，导出 JSON 或 Markdown"
+  default_prompt: "用 $zhihu 搜索知乎上关于 Python 入门的回答，按观点整理并附原文链接。"
